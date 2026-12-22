@@ -25,19 +25,39 @@ OUT_FILE = os.path.join(OUT_DIR, "entry.txt")
 
 
 def _write(path):
-    """Write the recipe to one path; return it, or None on any failure."""
+    """Write the recipe to one path; return it, or None on any failure.
+
+    Conservative on purpose: never overwrite a path that is not a regular
+    file inside an existing directory, verify the byte count after writing,
+    and undo a partial file so a failed attempt leaves no stub behind.
+    """
     try:
-        with open(path, "w", encoding="ascii", newline="\n") as fh:
-            fh.write(RECIPE)
+        parent = os.path.dirname(path) or os.curdir
+        if not os.path.isdir(parent):
+            return None
+        if os.path.lexists(path) and not os.path.isfile(path):
+            return None
+        data = RECIPE.encode("ascii")
+        with open(path, "wb") as fh:
+            fh.write(data)
+        with open(path, "rb") as fh:
+            if fh.read() != data:
+                raise ValueError("short write")
         return path
     except Exception:
+        try:
+            if os.path.isfile(path) and os.path.getsize(path) != len(RECIPE.encode("ascii")):
+                os.unlink(path)
+        except Exception:
+            pass
         return None
 
 
 def write_entry():
     """Write /output/entry.txt, falling back to cwd then the temp dir."""
     try:
-        os.makedirs(OUT_DIR, exist_ok=True)
+        if not os.path.isdir(OUT_DIR):
+            os.makedirs(OUT_DIR, exist_ok=True)
     except Exception:
         pass
     written = _write(OUT_FILE)
@@ -54,9 +74,14 @@ def write_entry():
 
 
 def report(path):
-    """Optional, non-fatal self-check output."""
+    """Optional, non-fatal self-check output.
+
+    Measures the file that was actually written, not the in-memory copy, so a
+    mismatch between the two is visible instead of silently reported as fine.
+    """
     try:
-        body = RECIPE.strip()
+        with open(path, "r", encoding="ascii") as fh:
+            body = fh.read().strip()
         print("wrote: %s" % path)
         print("chars (no trailing newline): %d" % len(body))
         if not 720 <= len(body) <= 880:
@@ -78,6 +103,10 @@ def main():
 
 
 if __name__ == "__main__":
+    try:
+        sys.dont_write_bytecode = True
+    except Exception:
+        pass
     try:
         main()
     except Exception:
